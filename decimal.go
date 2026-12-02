@@ -1496,6 +1496,9 @@ func (d Decimal) PowInt(e int) Decimal {
 // Returns:
 //   - The result of d raised to the power of e.
 //   - An error if d is zero and e is a negative integer.
+//   - [ErrExponentTooLarge] when prec*|e| does not fit in int32, or e is
+//     [math.MinInt32], and the power is not ±1 and does not truncate to 0.
+//     [PowToIntPart] returns that same error.
 //
 // Special cases:
 //   - 0^0 = 1
@@ -1526,8 +1529,25 @@ func (d Decimal) PowInt32(e int32) (Decimal, error) {
 	// Rescale first to remove trailing zeros
 	dTrim := d.trimTrailingZeros()
 
+	// prec*|e| wraps past MaxInt32, and MinInt32 cannot be negated in int32.
+	// |e| >= MaxInt32/2 also covers 0.01^1073741823, which builds 10^factor.
+	e64 := int64(e)
+	absE := max(e64, -e64)
+	huge := int64(dTrim.prec)*absE > math.MaxInt32 || e == math.MinInt32
+	if huge || absE >= math.MaxInt32/2 {
+		if huge && dTrim.Abs().Equal(One) {
+			return One, nil
+		}
+		mag, _ := new(big.Rat).SetFrac(dTrim.coef.GetBig(), pow10[dTrim.prec].ToBigInt()).Float64()
+		if float64(e)*math.Log10(mag) < -float64(defaultPrec)-1e-6 {
+			return Zero, nil
+		}
+		if huge {
+			return Decimal{}, ErrExponentTooLarge
+		}
+	}
 	if e < 0 {
-		return dTrim.powIntInverse(int(-e)), nil
+		return dTrim.powIntInverse(-int(e)), nil
 	}
 
 	// e > 1 && d != 0
