@@ -2648,6 +2648,7 @@ func TestPowToIntPart(t *testing.T) {
 		{"1.12345", "7", "2.2587919954462854673", nil},
 		{"-1.12345", "4", "1.5929971334827095062", nil},
 		{"-1.12345", "2147483648", "0", ErrExponentTooLarge},
+		{"1.01", "1073741824", "0", ErrExponentTooLarge},
 		{"1.12345", "-2147483648", "0", ErrExponentTooLarge},
 		{"1.123", "123456789012345678901234567890.1234567890123456789", "0", ErrExponentTooLarge},
 		{"1.123", "-123456789012345678901234567890.1234567890123456789", "0", ErrExponentTooLarge},
@@ -2889,6 +2890,33 @@ func TestPowInt32(t *testing.T) {
 		{"1.12345", 6, "2.0105852467366464616", nil},
 		{"1.12345", 7, "2.2587919954462854673", nil},
 		{"-1.12345", 4, "1.5929971334827095062", nil},
+		// prec*e overflows int32 (#63). Below 10^-defaultPrec the power is 0.
+		{"0.01", 1073741823, "0", nil},
+		{"0.01", 1073741824, "0", nil},
+		{"0.01", 1073741825, "0", nil},
+		{"-0.01", 1073741824, "0", nil},
+		{"0.99", 1073741824, "0", nil},
+		{"0.001", 715827891, "0", nil},
+		{"0.0000001", 306783387, "0", nil},
+		{"0.0000000000000000001", 134217728, "0", nil},
+		// |d| > 1 in the same range cannot be evaluated.
+		{"1.01", 1073741824, "0", ErrExponentTooLarge},
+		{"-1.01", 1073741825, "0", ErrExponentTooLarge},
+		{"1.0000000000000000001", 113025456, "0", ErrExponentTooLarge},
+		// A negative exponent swaps the direction. MinInt32 negates outside int32.
+		{"0.01", -1073741824, "0", ErrExponentTooLarge},
+		{"-0.01", -1073741825, "0", ErrExponentTooLarge},
+		{"0.01", math.MinInt32, "0", ErrExponentTooLarge},
+		{"1.25", -1073741824, "0", nil},
+		{"-1.25", -1073741824, "0", nil},
+		{"2", math.MinInt32, "0", nil},
+		{"-10", math.MinInt32, "0", nil},
+		{"1", math.MinInt32, "1", nil},
+		{"-1", math.MinInt32, "1", nil},
+		{"-1.000", math.MinInt32, "1", nil},
+		// Both sit inside the 1e-6 log10 margin, so neither truncates to 0.
+		{"0.9999996129269471839", 113025456, "0", ErrExponentTooLarge},
+		{"0.9999996129269471841", 113025456, "0", ErrExponentTooLarge},
 	}
 
 	for _, tc := range testcases {
@@ -2904,10 +2932,19 @@ func TestPowInt32(t *testing.T) {
 				return
 			}
 
+			require.NoError(t, err)
 			require.Equal(t, tc.want, b.String())
 
 			// make sure a is immutable
 			require.Equal(t, aStr, a.String())
+
+			// Shopspring builds the power by squaring and does not finish for
+			// an exponent this large. Div64 used to panic on a wrapped precision.
+			if tc.b > 1_000_000 || tc.b < -1_000_000 {
+				_, err = b.Div64(3)
+				require.NoError(t, err)
+				return
+			}
 
 			// cross check with shopspring/decimal
 			aa := decimal.RequireFromString(tc.a)
