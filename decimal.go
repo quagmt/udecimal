@@ -306,6 +306,16 @@ func (d Decimal) Int64() (int64, error) {
 //
 //	e.g. 123456789012345678901234567890123456789.9999999999999999999 -> 123456789012345680000000000000000000000
 func (d Decimal) InexactFloat64() float64 {
+	// Both operands are exact in float64: the coefficient is at most 2^53
+	// and 10^prec = 2^prec * 5^prec, with 5^19 < 2^53. Only the division rounds.
+	if !d.coef.overflow() && d.coef.u128.hi == 0 && d.coef.u128.lo <= 1<<53 {
+		f := float64(d.coef.u128.lo) / float64(pow10[d.prec].lo)
+		if d.neg {
+			return -f
+		}
+		return f
+	}
+
 	f, _ := strconv.ParseFloat(d.String(), 64)
 	return f
 }

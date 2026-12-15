@@ -3136,6 +3136,36 @@ func TestInt64(t *testing.T) {
 	}
 }
 
+func TestInexactFloat64Precision(t *testing.T) {
+	for prec := uint8(0); prec <= maxPrec; prec++ {
+		for _, coef := range []uint64{0, 1, 123456789, 1<<53 - 1, 1 << 53, 1<<53 + 1, math.MaxUint64} {
+			d := MustFromUint64(coef, prec)
+			for _, v := range []Decimal{d, d.Neg()} {
+				want, err := strconv.ParseFloat(v.String(), 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := v.InexactFloat64(); math.Float64bits(got) != math.Float64bits(want) {
+					t.Errorf("%s: got %v, want %v", v, got, want)
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkInexactFloat64(b *testing.B) {
+	for _, s := range []string{"12345.67", "-0.0000000000000000001", "123456789.123456789"} {
+		b.Run(s, func(b *testing.B) {
+			d := MustParse(s)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = d.InexactFloat64()
+			}
+		})
+	}
+}
+
 func TestInexactFloat64(t *testing.T) {
 	testcases := []struct {
 		a    string
@@ -3147,6 +3177,8 @@ func TestInexactFloat64(t *testing.T) {
 		{"-1.12345", -1.12345},
 		{"123456789.123456789", 123456789.123456789},
 		{"-123456789.123456789", -123456789.123456789},
+		{"18446744073709551616", 18446744073709551616},
+		{"340282366920938463463374607431768211456", 340282366920938463463374607431768211456},
 		{"1234567890123456789.1234567890123456789", 1234567890123456789.1234567890123456789},
 	}
 
