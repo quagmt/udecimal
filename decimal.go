@@ -1402,11 +1402,11 @@ func trailingZerosU128(n u128) uint8 {
 //	PowToIntPart(2.5, 2.6) = 2.5^2 = 6.25
 //	PowToIntPart(2.5, -2.123) = 2.5^(-2) = 0.16
 func (d Decimal) PowToIntPart(e Decimal) (Decimal, error) {
-	if d.coef.IsZero() && e.neg {
+	eInt := e.Trunc(0)
+	if d.coef.IsZero() && eInt.neg {
 		return Decimal{}, ErrZeroPowNegative
 	}
 
-	eInt := e.Trunc(0)
 	if eInt.coef.overflow() || eInt.coef.u128.Cmp64(math.MaxInt32) > 0 {
 		return Decimal{}, ErrExponentTooLarge
 	}
