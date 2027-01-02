@@ -5,6 +5,7 @@ import (
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"net/url"
 	"strings"
@@ -502,6 +503,7 @@ func TestScan(t *testing.T) {
 		{int64(1), MustParse("1"), nil},
 		{uint64(1234567890123456789), MustParse("1234567890123456789"), nil},
 		{int64(-1), MustParse("-1"), nil},
+		{int64(math.MinInt64), MustParse("-9223372036854775808"), nil},
 		{float64(1.123), MustParse("1.123"), nil},
 		{float64(-1.123), MustParse("-1.123"), nil},
 		{"123.123", MustParse("123.123"), nil},

@@ -229,7 +229,8 @@ func NewFromInt64(coef int64, prec uint8) (Decimal, error) {
 		return Decimal{}, ErrPrecOutOfRange
 	}
 
-	//nolint:gosec // coef is positive, so it's safe to convert to uint64
+	// -math.MinInt64 overflows to math.MinInt64. Converting it to uint64 gives 2^63, the correct magnitude.
+	//nolint:gosec // coef is either non-negative or math.MinInt64, and both convert to the correct magnitude
 	return newDecimal(neg, bintFromU64(uint64(coef)), prec), nil
 }
 
@@ -278,19 +279,23 @@ func MustFromFloat64(f float64) Decimal {
 }
 
 // Int64 returns the integer part of the decimal.
-// Return error if the decimal is too large to fit in int64.
+// It returns [ErrIntPartOverflow] if the integer part is less than [math.MinInt64] or greater than [math.MaxInt64].
 func (d Decimal) Int64() (int64, error) {
 	d1 := d.Trunc(0)
 
-	if d1.coef.overflow() {
+	// The int64 range is [-2^63, 2^63-1], so the maximum magnitude of a negative value is larger by 1.
+	// e.g. -9223372036854775808 fits in int64, 9223372036854775808 overflows
+	limit := uint64(math.MaxInt64)
+	if d1.neg {
+		limit++
+	}
+
+	if d1.coef.overflow() || d1.coef.u128.Cmp64(limit) > 0 {
 		return 0, ErrIntPartOverflow
 	}
 
-	if d1.coef.u128.Cmp64(math.MaxInt64) > 0 {
-		return 0, ErrIntPartOverflow
-	}
-
-	//nolint:gosec // can be safely converted as we already checked if coef.u128 is less than math.MaxInt64 above
+	// A magnitude of 2^63 converts to math.MinInt64, and negating math.MinInt64 overflows to the same value.
+	//nolint:gosec // lo is at most 2^63, and 2^63 converts to math.MinInt64 as explained above
 	int64Part := int64(d1.coef.u128.lo)
 	if d1.neg {
 		int64Part = -int64Part
