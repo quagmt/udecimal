@@ -3414,3 +3414,49 @@ func TestDivU128FastPath(t *testing.T) {
 		})
 	}
 }
+
+// Exponents for which math/big would be needed, but the result is 0 or prec * e exceeds math.MaxInt32.
+func TestPowInt32LargeExponent(t *testing.T) {
+	testcases := []struct {
+		a    string
+		e    int32
+		want string
+	}{
+		// prec * e > math.MaxInt32
+		{"0.01", 1073741824, "0"},
+		{"0.01", 1073741825, "0"},
+		{"-0.01", 1073741825, "0"},
+		{"0.0000000000000000001", 134217728, "0"},
+		{"0.001", 715827891, "0"},
+		{"0.0000001", 306783387, "0"},
+		{"0.01", math.MaxInt32, "0"},
+		// -math.MinInt32 doesn't fit in int32
+		{"2", math.MinInt32, "0"},
+		{"-2", math.MinInt32, "0"},
+		{"1", math.MinInt32, "1"},
+		{"-1", math.MinInt32, "1"},
+		{"123456789012345678901234567890123456789.9999999999999999999", math.MinInt32, "0"},
+		{"1", math.MaxInt32, "1"},
+		{"-1", math.MaxInt32, "-1"},
+		// 0.5^63 = 1.08e-19, 0.5^64 = 5.4e-20
+		{"0.5", 63, "0.0000000000000000001"},
+		{"-0.5", 63, "-0.0000000000000000001"},
+		{"0.5", 64, "0"},
+		// 1.5^-107 = 1.4e-19, 1.5^-108 = 9.6e-20
+		{"1.5", -107, "0.0000000000000000001"},
+		{"1.5", -108, "0"},
+	}
+
+	for _, tc := range testcases {
+		t.Run(fmt.Sprintf("%s^%d", tc.a, tc.e), func(t *testing.T) {
+			a := MustParse(tc.a)
+
+			got, err := a.PowInt32(tc.e)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.String())
+
+			// PowInt shares the same helpers, and its int exponent has 32 bits on 32-bit platforms
+			require.Equal(t, tc.want, a.PowInt(int(tc.e)).String())
+		})
+	}
+}
