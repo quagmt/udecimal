@@ -271,6 +271,8 @@ func TestNewFromInt64(t *testing.T) {
 		{-math.MaxInt64, 0, "-9223372036854775807", nil},
 		{math.MaxInt64, 19, "0.9223372036854775807", nil},
 		{-math.MaxInt64, 19, "-0.9223372036854775807", nil},
+		{math.MinInt64, 0, "-9223372036854775808", nil},
+		{math.MinInt64, 19, "-0.9223372036854775808", nil},
 	}
 
 	for _, tc := range testcases {
@@ -3118,9 +3120,24 @@ func TestInt64(t *testing.T) {
 		{"12345678901234567890123456789", 0, ErrIntPartOverflow},
 		{"9223372036854775807", 9223372036854775807, nil},
 		{"-9223372036854775807", -9223372036854775807, nil},
+		// the integer part is at the limit, and the fraction is truncated
+		{"9223372036854775807.9999999999999999999", math.MaxInt64, nil},
+		{"-9223372036854775807.9999999999999999999", -9223372036854775807, nil},
 		{"9223372036854775808", 0, ErrIntPartOverflow},
-		{"-9223372036854775808", 0, ErrIntPartOverflow},
+		{"9223372036854775808.9999999999999999999", 0, ErrIntPartOverflow},
+		{"-9223372036854775808", math.MinInt64, nil},
+		{"-9223372036854775808.9999999999999999999", math.MinInt64, nil},
+		{"-9223372036854775809", 0, ErrIntPartOverflow},
+		{"-9223372036854775809.9999999999999999999", 0, ErrIntPartOverflow},
+		{"-18446744073709551616", 0, ErrIntPartOverflow},
+		// magnitude = 2^64 + 2^63: lo is 2^63, the same as for math.MinInt64, but hi is 1
+		{"27670116110564327424", 0, ErrIntPartOverflow},
+		{"-27670116110564327424", 0, ErrIntPartOverflow},
+		// the integer part overflows u128
+		{"1234567890123456789012345678901234567890", 0, ErrIntPartOverflow},
+		{"-1234567890123456789012345678901234567890", 0, ErrIntPartOverflow},
 		{"12345678901234567890123456789.1234567890123456789", 0, ErrIntPartOverflow},
+		{"-12345678901234567890123456789.1234567890123456789", 0, ErrIntPartOverflow},
 	}
 
 	for _, tc := range testcases {
