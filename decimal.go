@@ -304,6 +304,12 @@ func (d Decimal) Int64() (int64, error) {
 	return int64Part, nil
 }
 
+// maxExactFloat64Int is the largest n for which float64 stores every integer from 0 to n exactly.
+// It is 2^53 because a float64 has 53 significant bits: 52 stored bits and an implicit leading 1.
+//
+//	e.g. 2^53 + 1 = 9007199254740993 is rounded to 9007199254740992
+const maxExactFloat64Int = 1 << 53
+
 // InexactFloat64 returns the float64 representation of the decimal.
 // The result may not be 100% accurate due to the limitation of float64 (less decimal precision).
 //
@@ -311,9 +317,10 @@ func (d Decimal) Int64() (int64, error) {
 //
 //	e.g. 123456789012345678901234567890123456789.9999999999999999999 -> 123456789012345680000000000000000000000
 func (d Decimal) InexactFloat64() float64 {
-	// Both operands are exact in float64: the coefficient is at most 2^53
-	// and 10^prec = 2^prec * 5^prec, with 5^19 < 2^53. Only the division rounds.
-	if !d.coef.overflow() && d.coef.u128.hi == 0 && d.coef.u128.lo <= 1<<53 {
+	// Fast path: d = coef / 10^prec, e.g. 1.234 = 1234 / 1000
+	// float64 stores coef exactly up to 2^53, and 10^prec exactly for every prec (0 to 19). Dividing two exact
+	// values returns the same float64 as parsing d.String(), without allocating the string.
+	if !d.coef.overflow() && d.coef.u128.Cmp64(maxExactFloat64Int) <= 0 {
 		f := float64(d.coef.u128.lo) / float64(pow10[d.prec].lo)
 		if d.neg {
 			return -f
@@ -321,6 +328,8 @@ func (d Decimal) InexactFloat64() float64 {
 		return f
 	}
 
+	// Slow path: coef is greater than 2^53 and can be rounded before the division, so parse the string instead.
+	//   e.g. 90071992547409.93: 9007199254740993 / 100 returns 90071992547409.92, parsing returns 90071992547409.94
 	f, _ := strconv.ParseFloat(d.String(), 64)
 	return f
 }
