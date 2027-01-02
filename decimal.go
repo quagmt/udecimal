@@ -1402,11 +1402,11 @@ func trailingZerosU128(n u128) uint8 {
 //	PowToIntPart(2.5, 2.6) = 2.5^2 = 6.25
 //	PowToIntPart(2.5, -2.123) = 2.5^(-2) = 0.16
 func (d Decimal) PowToIntPart(e Decimal) (Decimal, error) {
-	if d.coef.IsZero() && e.neg {
+	eInt := e.Trunc(0)
+	if d.coef.IsZero() && eInt.neg {
 		return Decimal{}, ErrZeroPowNegative
 	}
 
-	eInt := e.Trunc(0)
 	if eInt.coef.overflow() || eInt.coef.u128.Cmp64(math.MaxInt32) > 0 {
 		return Decimal{}, ErrExponentTooLarge
 	}
@@ -1460,25 +1460,30 @@ func (d Decimal) PowInt(e int) Decimal {
 	dTrim := d.trimTrailingZeros()
 
 	if e < 0 {
-		return dTrim.powIntInverse(-e)
+		return dTrim.powIntInverse(-int64(e))
 	}
 
 	// e > 1 && d != 0
-	q, err := dTrim.tryPowIntU128(e)
+	q, err := dTrim.tryPowIntU128(int64(e))
 	if err == nil {
 		return q
 	}
 
-	// overflow, fallback to big.Int
-	dBig := dTrim.coef.GetBig()
-	factor := 0
-	powPrecision := int(dTrim.prec) * e
-	if powPrecision >= int(defaultPrec) {
-		factor = powPrecision - int(defaultPrec)
-		powPrecision = int(defaultPrec)
+	if dTrim.powIsZero(int64(e)) {
+		return Zero
 	}
 
-	m := new(big.Int).Exp(bigTen, big.NewInt(int64(factor)), nil)
+	// overflow, fallback to big.Int
+	dBig := dTrim.coef.GetBig()
+
+	var factor int64
+	powPrecision := int64(dTrim.prec) * int64(e)
+	if powPrecision >= int64(defaultPrec) {
+		factor = powPrecision - int64(defaultPrec)
+		powPrecision = int64(defaultPrec)
+	}
+
+	m := new(big.Int).Exp(bigTen, big.NewInt(factor), nil)
 	dBig = new(big.Int).Exp(dBig, big.NewInt(int64(e)), nil)
 	qBig := dBig.Quo(dBig, m)
 
@@ -1496,6 +1501,9 @@ func (d Decimal) PowInt(e int) Decimal {
 // Returns:
 //   - The result of d raised to the power of e.
 //   - An error if d is zero and e is a negative integer.
+//
+// There is no limit on e: unless the result is 0, the exact power is computed before it is truncated, so a large e can
+// take minutes and hundreds of MB. Limit e yourself if it comes from untrusted input.
 //
 // Special cases:
 //   - 0^0 = 1
@@ -1527,26 +1535,31 @@ func (d Decimal) PowInt32(e int32) (Decimal, error) {
 	dTrim := d.trimTrailingZeros()
 
 	if e < 0 {
-		return dTrim.powIntInverse(int(-e)), nil
+		return dTrim.powIntInverse(-int64(e)), nil
 	}
 
 	// e > 1 && d != 0
-	q, err := dTrim.tryPowIntU128(int(e))
+	q, err := dTrim.tryPowIntU128(int64(e))
 	if err == nil {
 		return q, nil
+	}
+
+	if dTrim.powIsZero(int64(e)) {
+		return Zero, nil
 	}
 
 	// overflow, fallback to big.Int
 	dBig := dTrim.coef.GetBig()
 
-	var factor int32
-	powPrecision := int32(dTrim.prec) * e
-	if powPrecision >= int32(defaultPrec) {
-		factor = powPrecision - int32(defaultPrec)
-		powPrecision = int32(defaultPrec)
+	// int64, because prec * e can exceed math.MaxInt32, e.g. 0.01^1073741825 has 2147483650 decimal places
+	var factor int64
+	powPrecision := int64(dTrim.prec) * int64(e)
+	if powPrecision >= int64(defaultPrec) {
+		factor = powPrecision - int64(defaultPrec)
+		powPrecision = int64(defaultPrec)
 	}
 
-	m := new(big.Int).Exp(bigTen, big.NewInt(int64(factor)), nil)
+	m := new(big.Int).Exp(bigTen, big.NewInt(factor), nil)
 	dBig = new(big.Int).Exp(dBig, big.NewInt(int64(e)), nil)
 	qBig := dBig.Quo(dBig, m)
 
@@ -1559,20 +1572,67 @@ func (d Decimal) PowInt32(e int32) (Decimal, error) {
 	return newDecimal(neg, bintFromBigInt(qBig), uint8(powPrecision)), nil
 }
 
+// powIsZero reports whether d^e is known to underflow to 0, i.e. |d^e| < 10^-defaultPrec, without computing d^e.
+// It is conservative: if it returns false, d^e may still truncate to 0, and the caller must compute it.
+//
+// For example, 0.01^1073741825 = 10^-2147483650 underflows to 0, but computing it exactly takes a number with
+// 2 billion digits.
+//
+// d and e must not be zero.
+func (d Decimal) powIsZero(e int64) bool {
+	// A Decimal keeps at most defaultPrec decimal places (19 in these examples), so d^e underflows to 0 if
+	// |d^e| < 10^-19. Logarithms tell how small d^e is without computing it:
+	//   1. Compute x, the exponent in |d^e| = 10^x, as x = e * log10(|d|).
+	//   2. x is a float64, so it has a rounding error. Compute maxErr, the upper bound of that error.
+	//   3. The true exponent is at most x + maxErr. If that is below -19, d^e underflows to 0.
+	//
+	//   e.g. 0.05^100: x = -130, maxErr = 0.000000000001 -> x + maxErr < -19 -> true
+	//   e.g. 0.5^63:   x = -18.96                        -> x + maxErr > -19 -> false, the result is 10^-19
+
+	// coef >= 2^128 and prec <= 19, so |d| > 3.4 * 10^19: d^-1 is already below 10^-19, and d^e > 1 if e > 0.
+	if d.coef.overflow() {
+		return e < 0
+	}
+
+	// Step 1: |d| = coef / 10^prec, so log10(|d|) = log10(coef) - prec.
+	//   e.g. 0.05 = 5 / 10^2: log10(0.05) = 0.7 - 2 = -1.3, so 0.05^100 has x = 100 * -1.3 = -130
+	coefLog := math.Log10(float64(d.coef.u128.hi)*(1<<64) + float64(d.coef.u128.lo))
+	x := float64(e) * (coefLog - float64(d.prec))
+
+	// Step 2: the error of coefLog is at most 1e-14. A float64 has about 16 significant digits, and the largest coefLog,
+	// log10(2^128) = 38.53183944498959, has 2 of them before the decimal point and 14 after. A smaller coef has a
+	// smaller error.
+	//
+	// x multiplies coefLog by e, which amplifies the error by e too:
+	//   e.g. e = 100:     maxErr = 100 * 1e-14     = 0.000000000001
+	//   e.g. e = 2*10^16: maxErr = 2*10^16 * 1e-14 = 200
+	maxErr := math.Abs(float64(e)) * 1e-14
+
+	// Step 3: comparing x alone with -19 can return true for a non-zero result:
+	//   e.g. 0.9999999999999998^(2*10^16) = 0.018, so the true exponent is -1.7, but x = -36 (on amd64)
+	//        x          = -36       < -19 -> true, wrong
+	//        x + maxErr = -36 + 200 > -19 -> false, correct
+	return x+maxErr < -float64(defaultPrec)
+}
+
 // powIntInverse returns d^(-e), with e > 0
-func (d Decimal) powIntInverse(e int) Decimal {
+func (d Decimal) powIntInverse(e int64) Decimal {
 	q, err := d.tryInversePowIntU128(e)
 	if err == nil {
 		return q
 	}
 
+	if d.powIsZero(-e) {
+		return Zero
+	}
+
 	// overflow, fallback to big.Int
 	dBig := d.coef.GetBig()
-	powPrecision := int(d.prec) * e
+	powPrecision := int64(d.prec) * e
 
 	// d^(-e) = 10^(defaultPrec + e) / d^e (with defaultPrec digits after the decimal point)
-	m := new(big.Int).Exp(bigTen, big.NewInt(int64(powPrecision+int(defaultPrec))), nil)
-	dBig = new(big.Int).Exp(dBig, big.NewInt(int64(e)), nil)
+	m := new(big.Int).Exp(bigTen, big.NewInt(powPrecision+int64(defaultPrec)), nil)
+	dBig = new(big.Int).Exp(dBig, big.NewInt(e), nil)
 	qBig := dBig.Quo(m, dBig)
 
 	neg := d.neg
@@ -1583,7 +1643,7 @@ func (d Decimal) powIntInverse(e int) Decimal {
 	return newDecimal(neg, bintFromBigInt(qBig), defaultPrec)
 }
 
-func (d Decimal) tryPowIntU128(e int) (Decimal, error) {
+func (d Decimal) tryPowIntU128(e int64) (Decimal, error) {
 	if d.coef.overflow() {
 		return Decimal{}, errOverflow
 	}
@@ -1599,8 +1659,8 @@ func (d Decimal) tryPowIntU128(e int) (Decimal, error) {
 		neg = false
 	}
 
-	exponent := int(d.prec) * e
-	if exponent > int(defaultPrec)+38 {
+	exponent := int64(d.prec) * e
+	if exponent > int64(defaultPrec)+38 {
 		// we can't do adjustment if exponent > defaultPrec + 38 (can't find pow10[exponent - defaultPrec])
 		return Decimal{}, errOverflow
 	}
@@ -1612,7 +1672,7 @@ func (d Decimal) tryPowIntU128(e int) (Decimal, error) {
 	}
 
 	// exponent <= defaultPrec, no need to adjust the result
-	if exponent <= int(defaultPrec) {
+	if exponent <= int64(defaultPrec) {
 		if !result.carry.IsZero() {
 			return Decimal{}, errOverflow
 		}
@@ -1622,7 +1682,7 @@ func (d Decimal) tryPowIntU128(e int) (Decimal, error) {
 	}
 
 	// exponent > defaultPrec, adjust the result to u128 by dividing it with 10^(exponent - defaultPrec)
-	factor := exponent - int(defaultPrec)
+	factor := exponent - int64(defaultPrec)
 	q, _, err := result.fastQuo(pow10[factor]) // it's safe to use pow10[factor] as factor <= 38 (conditional check above)
 	if err != nil {
 		return Decimal{}, err
@@ -1631,7 +1691,7 @@ func (d Decimal) tryPowIntU128(e int) (Decimal, error) {
 	return newDecimal(neg, bintFromU128(q), defaultPrec), nil
 }
 
-func (d Decimal) tryInversePowIntU128(e int) (Decimal, error) {
+func (d Decimal) tryInversePowIntU128(e int64) (Decimal, error) {
 	if d.coef.overflow() {
 		return Decimal{}, errOverflow
 	}
@@ -1655,7 +1715,7 @@ func (d Decimal) tryInversePowIntU128(e int) (Decimal, error) {
 	//
 	// Choose exponent <= 76 so if exponent > 38, it's safe to use 10^exponent = pow10[exponent - 38] * pow10[38]
 	// as 0 < exponent - 38 <= 38 and max(pow10) = 10^38
-	exponent := int(d.prec)*e + int(defaultPrec)
+	exponent := int64(d.prec)*e + int64(defaultPrec)
 	if exponent > 76 {
 		return Decimal{}, errOverflow
 	}

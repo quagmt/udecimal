@@ -740,13 +740,15 @@ func FuzzPowToIntPart(f *testing.F) {
 		b, err = b.Mod(MustFromInt64(10000, 0))
 		require.NoError(t, err)
 
+		// only the integer part of b is used, e.g. 0^-0.5 = 0^0 = 1
+		d := b.Trunc(0)
+
 		c, err := a.PowToIntPart(b)
-		if a.IsZero() && b.IsNeg() {
+		if a.IsZero() && d.IsNeg() {
 			require.Equal(t, ErrZeroPowNegative, err, "zero pow negative, %s %s", a, b)
 			return
 		}
 
-		d := b.Trunc(0)
 		if d.coef.overflow() || d.coef.u128.Cmp64(math.MaxInt32) > 0 {
 			require.Equal(t, ErrExponentTooLarge, err, "exponent too large, %s %s", a, b)
 			return
