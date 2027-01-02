@@ -50,6 +50,8 @@ data has more decimal places and losing them is acceptable, use `ParseModeTrunc`
 
 --8<-- "examples/udecimal/ExampleSetDefaultParseMode.md"
 
+The truncated part must still contain only digits: `1.1234567890123456789abc` returns `ErrInvalidFormat`.
+
 The parse mode (`ParseMode`) applies to the whole package: `Parse`, `MustParse` and the text decoders
 (`UnmarshalJSON`, `UnmarshalText` and `Scan`). Set it once at startup. `SetDefaultParseMode` panics for any value
 other than `ParseModeError` or `ParseModeTrunc`.

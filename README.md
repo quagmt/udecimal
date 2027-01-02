@@ -21,7 +21,7 @@ go get github.com/quagmt/udecimal
 
 - **High Precision**: Supports up to 19 decimal places. Extra digits are truncated; rounding is always an explicit call.
 - **Zero Memory Allocation**: `Add`, `Sub`, `Mul` and `Div` don't allocate while values fit in 128 bits. See [How it works](https://quagmt.github.io/udecimal/how-it-works/) for the exact limits.
-- **Optimized for Speed**: For inputs of up to 19 digits, `Add`, `Sub`, `Mul` and `Div` are 4x~8x faster than [shopspring/decimal](https://github.com/shopspring/decimal) and 1.6x~5.7x faster than [ericlagergren/decimal](https://github.com/ericlagergren/decimal) on an Apple M4. See [Performance](https://quagmt.github.io/udecimal/performance/) for all benchmarks, including cockroachdb/apd and govalues/decimal.
+- **Optimized for Speed**: `Add`, `Sub`, `Mul` and `Div` are 4–8x faster than [shopspring/decimal](https://github.com/shopspring/decimal) and 1.6–5.7x faster than [ericlagergren/decimal](https://github.com/ericlagergren/decimal), measured on an Apple M4 with inputs of up to 19 digits. See [Performance](https://quagmt.github.io/udecimal/performance/) for all benchmarks, including cockroachdb/apd and govalues/decimal.
 - **Errors as Values**: Operations that can fail, such as `Parse`, `Div`, `PowInt32` and `Sqrt`, return an `error`. Only the `Must*` helpers, `SetDefaultPrecision` and `SetDefaultParseMode` panic.
 - **Concurrent-Safe**: All arithmetic operations return a new `Decimal` value while keeping the original value unchanged, making it safe to be shared across goroutines.
 - **Correctness**: All arithmetic operations are fuzz tested and cross-checked with `shopspring/decimal` library to ensure correctness.
@@ -32,7 +32,8 @@ go get github.com/quagmt/udecimal
 
 ## Documentation
 
-- Checkout [documentation](https://pkg.go.dev/github.com/quagmt/udecimal) for more information.
+- [Documentation](https://quagmt.github.io/udecimal/): guides, comparisons and benchmarks
+- [API reference](https://pkg.go.dev/github.com/quagmt/udecimal)
 
 ## Usage
 
@@ -137,7 +138,7 @@ type Decimal struct {
 // 123.456 = 123456 * 10^-3
 // -> neg = false, coef = 123456, prec = 3
 
-// -123.456 = -123456 / 10^-3
+// -123.456 = -123456 * 10^-3
 // -> neg = true, coef = 123456, prec = 3
 ```
 
